@@ -56,12 +56,29 @@ async function readPayload(request) {
   return Object.fromEntries(formData.entries());
 }
 
-function buildEmailHtml({ name, phone, email, message, pageUrl }) {
+function sourceRows(payload) {
+  const page = value => typeof value === 'string' && /^\/(?:(?:index|about|pricing|projects|process|privacy)\.html)?$/.test(value)
+    ? value : 'לא ידוע';
+  const host = typeof payload.referrer_host === 'string' && /^(?=.{1,253}$)[a-z0-9.-]+\.[a-z0-9-]+$/i.test(payload.referrer_host)
+    ? payload.referrer_host : '';
+  const tags = ['utm_source', 'utm_medium', 'utm_campaign', 'utm_content']
+    .filter(key => typeof payload[key] === 'string' && /^[\p{L}\p{N}_ .-]{1,64}$/u.test(payload[key]) && payload[key].trim())
+    .map(key => [key, payload[key].trim()]);
+  return [
+    ['מקור הגעה', host || tags.some(([key]) => key === 'utm_source') ? 'דיווח דפדפן, לא מאומת' : 'לא ידוע'],
+    ['אתר מפנה', host || 'לא ידוע'],
+    ['עמוד כניסה', page(payload.landing_page)],
+    ['עמוד טופס', page(payload.form_page)],
+    ...tags,
+  ];
+}
+
+function buildEmailHtml({ name, phone, email, message, attribution }) {
   const safeName = escapeHtml(name);
   const safePhone = escapeHtml(phone);
   const safeEmail = escapeHtml(email);
   const safeMessage = escapeHtml(message || 'לא נכתב פירוט נוסף').replaceAll('\n', '<br>');
-  const safePageUrl = escapeHtml(pageUrl || 'boau.co.il');
+
 
   return `<!doctype html>
 <html lang="he" dir="rtl">
@@ -79,7 +96,7 @@ function buildEmailHtml({ name, phone, email, message, pageUrl }) {
               <td style="background:#14736f;color:#ffffff;padding:28px 32px;text-align:right;">
                 <div style="font-size:14px;font-weight:700;opacity:.86;">בּוֹאוּ</div>
                 <h1 style="margin:8px 0 0;font-size:28px;line-height:1.25;">פנייה חדשה מהאתר</h1>
-                <p style="margin:10px 0 0;font-size:16px;line-height:1.6;">מישהו השאיר פרטים ורוצה לדבר על אתר.</p>
+                <p style="margin:10px 0 0;font-size:16px;line-height:1.6;">התקבלה פנייה דרך טופס יצירת הקשר.</p>
               </td>
             </tr>
             <tr>
@@ -88,7 +105,8 @@ function buildEmailHtml({ name, phone, email, message, pageUrl }) {
                   ${detailRow('שם', safeName)}
                   ${detailRow('טלפון', safePhone)}
                   ${detailRow('אימייל', safeEmail)}
-                  ${detailRow('מקור', safePageUrl)}
+                  ${detailRow('טופס', 'בואו')}
+                  ${attribution.map(([label, value]) => detailRow(label, escapeHtml(value))).join('')}
                 </table>
               </td>
             </tr>
@@ -120,14 +138,14 @@ function detailRow(label, value) {
   </tr>`;
 }
 
-function buildTextEmail({ name, phone, email, message, pageUrl }) {
+function buildTextEmail({ name, phone, email, message, attribution }) {
   return [
     'פנייה חדשה מאתר בואו',
     '',
     `שם: ${name}`,
     `טלפון: ${phone}`,
     `אימייל: ${email}`,
-    `מקור: ${pageUrl || 'boau.co.il'}`,
+    ...attribution.map(([label, value]) => `${label}: ${value}`),
     '',
     'מה נכתב בטופס:',
     message || 'לא נכתב פירוט נוסף',
@@ -160,7 +178,7 @@ export default {
       const phone = String(payload.phone || '').trim();
       const email = String(payload.email || '').trim();
       const message = String(payload.message || '').trim();
-      const pageUrl = String(payload.pageUrl || payload.source || '').trim();
+      const attribution = sourceRows(payload);
       const company = String(payload.company || '').trim();
 
       if (company) {
@@ -182,8 +200,8 @@ export default {
           to: [env.CONTACT_TO_EMAIL],
           reply_to: email,
           subject: `פנייה חדשה מהאתר - ${name}`,
-          html: buildEmailHtml({ name, phone, email, message, pageUrl }),
-          text: buildTextEmail({ name, phone, email, message, pageUrl }),
+          html: buildEmailHtml({ name, phone, email, message, attribution }),
+          text: buildTextEmail({ name, phone, email, message, attribution }),
         }),
       });
 
