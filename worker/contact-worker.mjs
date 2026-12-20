@@ -59,13 +59,42 @@ async function readPayload(request) {
 function sourceRows(payload) {
   const page = value => typeof value === 'string' && /^\/(?:(?:index|about|pricing|projects|process|privacy)\.html)?$/.test(value)
     ? value : 'לא ידוע';
-  const host = typeof payload.referrer_host === 'string' && /^(?=.{1,253}$)[a-z0-9.-]+\.[a-z0-9-]+$/i.test(payload.referrer_host)
-    ? payload.referrer_host : '';
+  // Accept a DNS hostname only, never a referrer path, credentials or query.
+  const validHostname = /^(?=.{1,253}$)(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$/i;
+  const reportedHost = typeof payload.referrer_host === 'string' && validHostname.test(payload.referrer_host)
+    ? payload.referrer_host.toLowerCase() : '';
+  const host = ['boau.click', 'www.boau.click'].includes(reportedHost) ? '' : reportedHost;
   const tags = ['utm_source', 'utm_medium', 'utm_campaign', 'utm_content']
     .filter(key => typeof payload[key] === 'string' && /^[\p{L}\p{N}_ .-]{1,64}$/u.test(payload[key]) && payload[key].trim())
     .map(key => [key, payload[key].trim()]);
+  const tagMap = Object.fromEntries(tags);
+  const source = tagMap.utm_source || '';
+  const mailmusicTag = source.toLowerCase().replace(/[-_ ]/g, '') === 'mailmusic';
+  const challengeHost = host === 'challenge.mailmusic.co.il';
+  const mailmusicHost = host === 'mailmusic.co.il' || host.endsWith('.mailmusic.co.il');
+  // Stable, searchable codes; all technical attribution is browser-reported,
+  // never proof of identity or the visitor's actual intention.
+  let code = 'unknown';
+  if (mailmusicHost && source && !mailmusicTag) code = 'mailmusic_conflicting_tags';
+  else if (mailmusicTag) code = (tagMap.utm_campaign || '').toLowerCase() === 'music_challenge'
+    ? 'mailmusic_challenge_tagged' : 'mailmusic_tagged';
+  else if (challengeHost) code = 'mailmusic_challenge_referrer';
+  else if (mailmusicHost) code = 'mailmusic_referrer';
+  else if (source) code = 'other_campaign';
+  else if (host) code = 'other_referrer';
+
+  const declaredSources = new Map([
+    ['mailmusic', 'מייל מיוזיק'],
+    ['google', 'חיפוש בגוגל'],
+    ['recommendation', 'המלצה או שיתוף'],
+    ['other', 'מקום אחר'],
+    ['unknown', 'לא בטוח/ה'],
+  ]);
+  const declared = declaredSources.get(payload.lead_origin_reported) || 'לא נמסר';
   return [
-    ['מקור הגעה', host || tags.some(([key]) => key === 'utm_source') ? 'דיווח דפדפן, לא מאומת' : 'לא ידוע'],
+    ['מקור הגעה', code === 'unknown' ? 'לא ידוע' : 'דיווח דפדפן, לא מאומת'],
+    ['קוד הגעה', code],
+    ['מקור לפי הפונה (דיווח עצמי)', declared],
     ['אתר מפנה', host || 'לא ידוע'],
     ['עמוד כניסה', page(payload.landing_page)],
     ['עמוד טופס', page(payload.form_page)],
@@ -145,6 +174,7 @@ function buildTextEmail({ name, phone, email, message, attribution }) {
     `שם: ${name}`,
     `טלפון: ${phone}`,
     `אימייל: ${email}`,
+    'טופס: בואו',
     ...attribution.map(([label, value]) => `${label}: ${value}`),
     '',
     'מה נכתב בטופס:',
